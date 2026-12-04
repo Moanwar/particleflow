@@ -32,7 +32,16 @@ elem_branches = [
     "n_clusters", "ts_time", "ts_time_err",
     # track features
     "track_muon_type", "track_muon_dt_hits", "track_muon_csc_hits",
-    "track_gsf_type",
+    # GSF-vs-general-track feature (GSF elements only; see compute_gsf_track_features):
+    # pt ratio to the nearest general track (min_dR_track/near_track_pt, shared with
+    # the trackster-side columns above, carry the dR/pt side of the same comparison).
+    # A fake GSF track (really a charged hadron/muon) is a second reconstruction of the
+    # same non-radiating particle its general track already describes, so the ratio
+    # should sit near 1; a genuine electron's bremsstrahlung-aware GSF fit typically
+    # disagrees more with a naive general-track fit of the same object, where one
+    # exists at all. track_gsf_type was dropped: it duplicated typ (2 for every GSF
+    # element, 1 for every general track) with no extra information.
+    "near_track_pt_ratio",
     "track_pt_err", "track_eta_err", "track_phi_err",
     "track_lambda_err", "track_qoverp_err",
     "track_vx", "track_vy", "track_vz",
@@ -733,6 +742,7 @@ def collect_gsf_track_connections(ev, matched_simcand_indices, use_superclusteri
     simcan_gsftrkId   = ev["simcan_gsftrkId"]
     simcan_pdgid      = ev["simcan_pdgid"]
     simcan_raw_energy = ev["simcan_raw_energy"]
+    simcan_reg_energy = ev["simcan_reg_energy"]
     simcan_eta        = ev["simcan_eta"]
     gsf_track_p       = ev["gsf_track_pMode"]
     n_gsftracks       = len(gsf_track_p)
@@ -744,9 +754,16 @@ def collect_gsf_track_connections(ev, matched_simcand_indices, use_superclusteri
         if len(gsf_track_indices) == 0:
             continue
         cp_pid = simcan_pdgid[cp_idx]
-        if abs(cp_pid) != 11:
+        # Collect the link for any charged species, not just electrons: many GSF tracks
+        # are fakes reconstructed from a charged hadron or a muon, not an electron, and
+        # split_caloparticles() is what decides primary vs. non-winner per species below
+        # -- this function's only job is to expose the links that exist.
+        if not is_charged_particle(cp_pid):
             continue
-        cp_energy = simcan_raw_energy[cp_idx]
+        # Same convention as collect_track_connections: raw energy for electrons (the
+        # regression target there is the raw shower energy), regressed energy for
+        # everything else.
+        cp_energy = simcan_raw_energy[cp_idx] if abs(cp_pid) == 11 else simcan_reg_energy[cp_idx]
         cp_eta    = simcan_eta[cp_idx]
         for gsftrack_idx in gsf_track_indices:
             gsftrack_idx = int(gsftrack_idx)
@@ -877,6 +894,24 @@ def split_caloparticles(connections, ev, use_superclustering=False):
                         'cp_energy': m['cp_energy'] * sf, 'cp_pid': m['cp_pid'],
                         'cp_eta': m['cp_eta'], 'weight': 1, 'is_winner': True, 'ispu': cp_ispu})
                     new_cp_idx += 1
+                # General track stays primary. A GSF track or a (mis-reconstructed,
+                # catastrophic-energy-loss) hadronic trackster occasionally linked to a
+                # muon is fed as a non-winner element -- same treatment had_tracksters
+                # already gets for charged hadrons below, never the regression target.
+                for gsft in gsf_tracks:
+                    split_cps.append({'original_idx': cp_idx, 'new_idx': new_cp_idx,
+                        'element_idx': gsft['element_idx'], 'element_type': 4,
+                        'cp_energy': 0.0, 'cp_pid': gsft['cp_pid'],
+                        'cp_eta': gsft['cp_eta'], 'weight': 0.0,
+                        'is_winner': False, 'ispu': cp_ispu})
+                    new_cp_idx += 1
+                for had in had_tracksters:
+                    split_cps.append({'original_idx': cp_idx, 'new_idx': new_cp_idx,
+                        'element_idx': had['element_idx'], 'element_type': 3,
+                        'cp_energy': 0.0, 'cp_pid': had['cp_pid'],
+                        'cp_eta': had['cp_eta'], 'weight': 0.0,
+                        'is_winner': False, 'ispu': cp_ispu})
+                    new_cp_idx += 1
 
         elif is_charged and len(tracks) == 1:
             t = tracks[0]
@@ -886,6 +921,13 @@ def split_caloparticles(connections, ev, use_superclustering=False):
                 'cp_eta': t['cp_eta'], 'cp_fraction': 1.0, 'weight': 1,
                 'is_winner': True, 'ispu': cp_ispu})
             new_cp_idx += 1
+            for gsft in gsf_tracks:
+                split_cps.append({'original_idx': cp_idx, 'new_idx': new_cp_idx,
+                    'element_idx': gsft['element_idx'], 'element_type': 4,
+                    'cp_energy': 0.0, 'cp_pid': gsft['cp_pid'],
+                    'cp_eta': gsft['cp_eta'], 'weight': 0.0,
+                    'is_winner': False, 'ispu': cp_ispu})
+                new_cp_idx += 1
             for had in had_tracksters:
                 split_cps.append({'original_idx': cp_idx, 'new_idx': new_cp_idx,
                     'element_idx': had['element_idx'], 'element_type': 3,
@@ -902,6 +944,13 @@ def split_caloparticles(connections, ev, use_superclustering=False):
                     'element_idx': track['element_idx'], 'element_type': 1,
                     'cp_energy': track['cp_energy'] * sf, 'cp_pid': track['cp_pid'],
                     'cp_eta': track['cp_eta'], 'weight': 1, 'is_winner': True, 'ispu': cp_ispu})
+                new_cp_idx += 1
+            for gsft in gsf_tracks:
+                split_cps.append({'original_idx': cp_idx, 'new_idx': new_cp_idx,
+                    'element_idx': gsft['element_idx'], 'element_type': 4,
+                    'cp_energy': 0.0, 'cp_pid': gsft['cp_pid'],
+                    'cp_eta': gsft['cp_eta'], 'weight': 0.0,
+                    'is_winner': False, 'ispu': cp_ispu})
                 new_cp_idx += 1
             for had in had_tracksters:
                 split_cps.append({'original_idx': cp_idx, 'new_idx': new_cp_idx,
@@ -979,6 +1028,55 @@ def compute_trackster_features(ev):
 
     return ts_min_dR, ts_near_pt, ts_depth, ts_sum_pt10, \
            ts_n_trk01, ts_n_trk02, ts_n_trk03, ts_n_trk04, ts_n_trk05
+
+
+def compute_gsf_track_features(ev):
+    """For each GSF track: dR to the nearest general track and the pt ratio between
+    them (vertex-level eta/phi -- this is a track-to-track trajectory comparison, not
+    a calorimeter-position one, so no HGCAL-surface propagation is needed the way
+    compute_trackster_features uses for a shower-to-track comparison).
+
+    A fake GSF track (really a charged hadron or muon) is a second, redundant
+    reconstruction of the SAME non-radiating particle its general track already
+    describes, so the two should agree closely: ratio near 1. A genuine electron's
+    GSF fit models real bremsstrahlung energy loss that a naive general-track fit of
+    the same object does not, so where a tracker-driven-seed general track exists at
+    all, it typically disagrees with the GSF pt more. dR alone does not separate the
+    two cases: both commonly have a nearby general track (tracker-driven seeding also
+    exists for real electrons), so it is the pt AGREEMENT, not the mere proximity,
+    that carries the signal. Same acceptance filter as the general-track elements
+    themselves (pt>=1, HGCAL eta range), so the comparison is against exactly the
+    general tracks that actually appear as elements.
+    """
+    trk_pt  = ev["track_pt"]
+    trk_eta = ev["track_eta"]
+    trk_phi = ev["track_phi"]
+    good = (trk_pt >= 1) & (np.abs(trk_eta) > TRACK_ETA_MIN) & (np.abs(trk_eta) < TRACK_ETA_MAX)
+    tk_eta = trk_eta[good]
+    tk_phi = trk_phi[good]
+    tk_pt  = trk_pt[good]
+
+    gsf_pt  = ev["gsf_track_ptMode"]
+    gsf_eta = ev["gsf_track_etaMode"]
+    gsf_phi = ev["gsf_track_phiMode"]
+    n_gsf   = len(gsf_pt)
+
+    gsf_min_dR        = np.full(n_gsf, 99.0)
+    gsf_near_pt       = np.zeros(n_gsf)
+    gsf_near_pt_ratio = np.zeros(n_gsf)
+
+    if len(tk_eta) > 0:
+        for i in range(n_gsf):
+            deta = tk_eta - float(gsf_eta[i])
+            dphi = np.arctan2(np.sin(tk_phi - float(gsf_phi[i])), np.cos(tk_phi - float(gsf_phi[i])))
+            dR   = np.sqrt(deta**2 + dphi**2)
+            idx  = np.argmin(dR)
+            gsf_min_dR[i]  = float(dR[idx])
+            gsf_near_pt[i] = float(tk_pt[idx])
+            if gsf_near_pt[i] > 0:
+                gsf_near_pt_ratio[i] = float(gsf_pt[i]) / gsf_near_pt[i]
+
+    return gsf_min_dR, gsf_near_pt, gsf_near_pt_ratio
 
 
 def make_graph(ev, iev, use_superclustering=False):
@@ -1059,8 +1157,7 @@ def make_graph(ev, iev, use_superclustering=False):
                 track_muon_type=float(ev["track_muon_type"][itrk]),
                 track_muon_dt_hits=float(ev["track_muon_dt_hits"][itrk]),
                 track_muon_csc_hits=float(ev["track_muon_csc_hits"][itrk]),
-                # so this per-GeneralTrack match flag is no longer computed.
-                track_gsf_type=0.0,
+                near_track_pt_ratio=0.0,
                 track_pt_err=float(ev["track_pt_err"][itrk]),
                 track_eta_err=float(ev["track_eta_err"][itrk]),
                 track_phi_err=float(ev["track_phi_err"][itrk]),
@@ -1075,10 +1172,11 @@ def make_graph(ev, iev, use_superclustering=False):
 
     n_gsftracks = len(ev["gsf_track_ptMode"])
     gsf_offset = n_ts + n_tracks + (n_ts_eg if use_superclustering else 0)
+    gsf_min_dR, gsf_near_pt, gsf_near_pt_ratio = compute_gsf_track_features(ev)
     for igsf in range(n_gsftracks):
         g.add_node(
             ("elem", gsf_offset + igsf),
-            typ=2,  
+            typ=2,
             pt=float(ev["gsf_track_ptMode"][igsf]),
             energy=float(ev["gsf_track_pMode"][igsf]),
             eta=float(ev["gsf_track_etaMode"][igsf]),
@@ -1088,13 +1186,14 @@ def make_graph(ev, iev, use_superclustering=False):
             py=float(ev["gsf_track_pyMode"][igsf]),
             pz=float(ev["gsf_track_pzMode"][igsf]),
             em_energy=0.0, bary_z=0.0, nhits=float(ev["gsf_track_nhits"][igsf]),
-            min_dR_track=0.0, near_track_pt=0.0, shower_depth=0.0,
+            min_dR_track=float(gsf_min_dR[igsf]), near_track_pt=float(gsf_near_pt[igsf]),
+            shower_depth=0.0,
             sum_pt_dR10=0.0, n_trk_dR01=0.0, n_trk_dR02=0.0,
             n_trk_dR03=0.0, n_trk_dR04=0.0, n_trk_dR05=0.0,
             isolation=0.0, n_clusters=0.0,
             ts_time=0.0, ts_time_err=0.0,
             track_muon_type=0.0, track_muon_dt_hits=0.0, track_muon_csc_hits=0.0,
-            track_gsf_type=1.0,
+            near_track_pt_ratio=float(gsf_near_pt_ratio[igsf]),
             track_pt_err=float(ev["gsf_track_ptModeError"][igsf]),
             track_eta_err=float(ev["gsf_track_etaModeError"][igsf]),
             track_phi_err=float(ev["gsf_track_phiModeError"][igsf]),
