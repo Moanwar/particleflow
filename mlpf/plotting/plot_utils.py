@@ -145,6 +145,7 @@ EVALUATION_DATASET_NAMES = {
     "cms_pf_photonjet": r"$\gamma$ + jets, pileup 55-75",
     "cms_pf_photonjet_nopu": r"$\gamma$ + jets, no pileup",
     "cms_pf_ticl_nopu": r"TICL, no pileup",
+    "cms_pf_truth_graph_phase2": r"TICL truthGraph phase2, no pileup",
 }
 
 GENJET_BINS_PT_DATASET = {
@@ -152,6 +153,7 @@ GENJET_BINS_PT_DATASET = {
     "cld": [10, 20, 40, 60, 80, 100, 200],
     "cms": [10, 20, 40, 60, 80, 100, 200, 400, 800],
     "cms_ticl": [10, 20, 40, 60, 80, 100, 200, 400, 800],
+    "cms_truthgraph_phase2": [10, 20, 40, 60, 80, 100, 200, 400, 800],
 }
 
 SAMPLE_NAME_TO_PROCESS = {
@@ -298,6 +300,7 @@ def cld_label(ax):
 EXPERIMENT_LABELS = {
     "cms": cms_label,
     "cms_ticl": cms_label,
+    "cms_truthgraph_phase2": cms_label,
     "clic": clic_label,
     "cld": cld_label,
     "clic_hits": clic_label,

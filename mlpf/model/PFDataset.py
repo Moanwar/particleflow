@@ -50,8 +50,11 @@ class TFDSDataSource:
         ret = [self.ds.dataset_info.features.deserialize_example_np(record, decoders=self.ds.decoders) for record in records]
         assert len(ret) == 1
         ret = ret[0]
-        # Drop ts_time (col 23) and ts_time_err (col 24) — sentinel values
-        if ret["X"].shape[-1] > 35:
+        # Drop ts_time (col 23) and ts_time_err (col 24) — sentinel values.
+        # Only cms_pf_ticl* (this dataset's schema) has these columns; a bare
+        # shape check would wrongly fire on other >35-feature datasets (e.g.
+        # cms_pf_truth_graph_phase2, which has no ts_time field at all).
+        if self.ds.dataset_info.name.startswith("cms_pf_ticl"):
             ret["X"] = np.concatenate([ret["X"][:, :23], ret["X"][:, 25:]], axis=-1)
 
         Xshape = ret["X"].shape
@@ -76,7 +79,14 @@ class TFDSDataSource:
                         pad_width = ((0, num_to_pad), (0, 0))  # Pad only the first axis
                         ret[key_to_pad] = np.pad(array_to_pad, pad_width, mode="constant", constant_values=0)
 
-        if self.ds.dataset_info.name.startswith("cms_") and not self.ds.dataset_info.name.startswith("cms_pf_ticl"):
+        # This heuristic is written for the old, full "cms" 12-type element numbering
+        # (distinct ECAL=4/HCAL=5/HFEM=8/HFHAD=9/etc.). TICL-style datasets clamp typ_idx
+        # to a small range, so these conditions can't meaningfully match there anyway —
+        # both cms_pf_ticl* and cms_pf_truth_graph* are excluded for clarity/future-proofing.
+        is_ticl_style = self.ds.dataset_info.name.startswith("cms_pf_ticl") or self.ds.dataset_info.name.startswith(
+            "cms_pf_truth_graph"
+        )
+        if self.ds.dataset_info.name.startswith("cms_") and not is_ticl_style:
             # track, target label neutral hadron -> reconstruct as charged hadron
             ret["ytarget"][:, 0][(ret["X"][:, 0] == 1) & (ret["ytarget"][:, 0] == 2)] = 1
 

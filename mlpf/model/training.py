@@ -170,7 +170,10 @@ def train_step(
 
     # Log step metrics
     if tensorboard_writer is not None:
-        log_open_files_to_tensorboard(tensorboard_writer, step)
+        # monitor_open_files() walks every fd of every DataLoader worker (~25k array_record
+        # shards each once warmed up), costing seconds per call -> only run it periodically.
+        if step % tensorboard_step_freq == 0:
+            log_open_files_to_tensorboard(tensorboard_writer, step)
         log_gpu_utilization_to_tensorboard(tensorboard_writer, step)
         log_step_to_tensorboard(batch, loss["Total"], lr_schedule, tensorboard_writer, step)
         log_dataloader_to_tensorboard(loader_state_dict, tensorboard_writer, step)
